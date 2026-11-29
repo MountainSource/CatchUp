@@ -47,7 +47,18 @@
   .btn.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); font-size: 16px; font-weight: 600; padding: 14px; }
   .btn.danger { background: transparent; color: var(--warn); border: 1px solid var(--line); font-size: 16px; font-weight: 600; padding: 14px; }
   .hero .btn { margin-top: 22px; }
-  .after { text-align: center; color: var(--muted); font-size: 15px; margin-top: 18px; }
+  .btn.alt { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+  .btnrow { display: flex; gap: 10px; margin-top: 22px; }
+  .hero .btnrow .btn { margin-top: 0; }
+  .up { margin-top: 18px; }
+  .up-label { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 4px 8px; }
+  .up-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--card);
+    border-radius: 14px; padding: 12px 16px; margin-bottom: 8px; }
+  .up-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .up-s { font-size: 14px; color: var(--muted); white-space: nowrap; }
+  .up-s.over { color: var(--warn); font-weight: 600; }
+  label.check { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 600; color: var(--ink); margin-top: 18px; }
+  label.check input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
   .empty { text-align: center; color: var(--muted); margin: auto; padding: 40px 10px; }
   .empty b { display: block; color: var(--ink); font-size: 22px; margin-bottom: 6px; }
 
@@ -125,8 +136,23 @@
           <option value="30">months</option>
         </select>
       </div>
+      <label class="check" for="f-call">
+        <input id="f-call" type="checkbox">
+        <span>Needs a call<br><small style="font-weight:400;color:var(--muted)">A text only counts as half an interval</small></span>
+      </label>
       <label for="f-last">Last spoke</label>
       <input id="f-last" type="date" required>
+      <label>Birthday (optional)</label>
+      <div class="freq">
+        <select id="f-bm">
+          <option value="">Month</option>
+          <option value="01">January</option><option value="02">February</option><option value="03">March</option>
+          <option value="04">April</option><option value="05">May</option><option value="06">June</option>
+          <option value="07">July</option><option value="08">August</option><option value="09">September</option>
+          <option value="10">October</option><option value="11">November</option><option value="12">December</option>
+        </select>
+        <select id="f-bd"><option value="">Day</option></select>
+      </div>
       <label for="f-notes">Notes (optional)</label>
       <textarea id="f-notes" placeholder="Ask about the holiday, her new job…"></textarea>
       <div class="actions">
@@ -175,18 +201,36 @@
     var p = str.split('-');
     return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / DAY);
   }
+  function dateFromDayNum(n) {
+    var d = new Date(n * DAY);
+    return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+  }
   function daysSince(p) { return dayNum(todayStr()) - dayNum(p.last); }
   function daysOverdue(p) { return daysSince(p) - p.freq; } // negative = days until due
   function ratio(p) { return daysSince(p) / p.freq; }
 
+  // ---------- birthdays ----------
+  function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+  function isBirthdayToday(p) {
+    if (!p.bday) return false;
+    var t = todayStr(), b = p.bday;
+    if (b === '02-29' && !isLeap(+t.slice(0, 4))) b = '02-28'; // leap-day birthdays: celebrate on the 28th
+    return b === t.slice(5);
+  }
+  // On the birthday, until you've logged any contact that day.
+  function birthdayActive(p) {
+    return isBirthdayToday(p) && p.bdayDone !== todayStr();
+  }
+
+  // Order: today's birthdays, then overdue/due-today (most overdue relative to frequency first),
+  // then everyone not yet due (soonest due date first).
+  function group(p) { return birthdayActive(p) ? 0 : (daysOverdue(p) >= 0 ? 1 : 2); }
   function sorted() {
-    // Overdue/due-today people come first, most overdue relative to their frequency on top.
-    // Everyone not yet due follows, soonest due date first.
     return people.slice().sort(function (a, b) {
-      var aDue = daysOverdue(a) >= 0, bDue = daysOverdue(b) >= 0;
-      if (aDue !== bDue) return aDue ? -1 : 1;
-      if (aDue) return ratio(b) - ratio(a) || a.name.localeCompare(b.name);
-      return daysOverdue(b) - daysOverdue(a) || a.name.localeCompare(b.name);
+      var ga = group(a), gb = group(b);
+      if (ga !== gb) return ga - gb;
+      if (ga === 2) return daysOverdue(b) - daysOverdue(a) || a.name.localeCompare(b.name);
+      return ratio(b) - ratio(a) || a.name.localeCompare(b.name);
     });
   }
 
@@ -228,18 +272,37 @@
     }
     var list = sorted(), p = list[0], s = statusText(p);
     var hero = el('div', 'hero');
-    hero.appendChild(el('div', 'label', s.over ? 'Time to call' : 'Everyone is up to date — next is'));
+    var bday = birthdayActive(p);
+    hero.appendChild(el('div', 'label', bday ? '🎂 Birthday today!' : s.over ? 'Time to call' : 'Everyone is up to date — next is'));
     hero.appendChild(el('div', 'name', p.name));
     hero.appendChild(el('div', 'status ' + (s.over ? 'over' : 'ok'), s.t));
-    hero.appendChild(el('div', 'meta', lastText(p) + ' · ' + freqText(p.freq)));
+    hero.appendChild(el('div', 'meta', lastText(p) + ' · ' + freqText(p.freq) + (p.needsCall ? ' · needs a call' : '')));
     if (p.notes) hero.appendChild(el('div', 'notes', p.notes));
-    var btn = el('button', 'btn', 'Made contact!');
-    btn.addEventListener('click', function () { madeContact(p.id); });
-    hero.appendChild(btn);
+    if (p.needsCall) {
+      var row = el('div', 'btnrow');
+      var called = el('button', 'btn', 'Called!');
+      var texted = el('button', 'btn alt', 'Texted!');
+      called.addEventListener('click', function () { madeContact(p.id, 'call'); });
+      texted.addEventListener('click', function () { madeContact(p.id, 'text'); });
+      row.appendChild(called); row.appendChild(texted);
+      hero.appendChild(row);
+    } else {
+      var btn = el('button', 'btn', 'Made Contact!');
+      btn.addEventListener('click', function () { madeContact(p.id, 'any'); });
+      hero.appendChild(btn);
+    }
     box.appendChild(hero);
     if (list.length > 1) {
-      var n = list[1], ns = statusText(n);
-      box.appendChild(el('div', 'after', 'Then: ' + n.name + ' (' + ns.short + ')'));
+      var up = el('div', 'up');
+      up.appendChild(el('div', 'up-label', 'Coming up'));
+      list.slice(1, 3).forEach(function (n) {
+        var ns = statusText(n);
+        var r = el('div', 'up-row');
+        r.appendChild(el('span', 'up-name', (birthdayActive(n) ? '🎂 ' : '') + n.name));
+        r.appendChild(el('span', 'up-s' + (ns.over ? ' over' : ''), ns.short));
+        up.appendChild(r);
+      });
+      box.appendChild(up);
     }
   }
 
@@ -252,9 +315,10 @@
       var row = el('div', 'row');
       var main = el('div', 'main');
       main.appendChild(el('div', 'n', p.name));
-      main.appendChild(el('div', 's', freqText(p.freq) + ' · ' + lastText(p).toLowerCase()));
+      main.appendChild(el('div', 's', freqText(p.freq) + (p.needsCall ? ' (call)' : '') + ' · ' + lastText(p).toLowerCase()));
       row.appendChild(main);
-      row.appendChild(el('span', 'pill' + (s.over ? ' over' : ''), s.short));
+      var bd = birthdayActive(p);
+      row.appendChild(el('span', 'pill' + (s.over || bd ? ' over' : ''), bd ? '🎂 today' : s.short));
       row.addEventListener('click', function () { openEdit(p.id); });
       box.appendChild(row);
     });
@@ -274,13 +338,23 @@
   }
 
   // ---------- actions ----------
-  function madeContact(id) {
+  // kind: 'call' | 'text' | 'any'. A text on a "needs a call" contact only counts as half an interval:
+  // they'll be due again in ceil(freq/2) days (never worse than where they already were).
+  function madeContact(id, kind) {
     var p = find(id); if (!p) return;
-    undoState = { id: id, last: p.last };
-    var name = p.name;
-    p.last = todayStr();
+    undoState = { id: id, last: p.last, bdayDone: p.bdayDone };
+    var today = todayStr(), msg;
+    if (isBirthdayToday(p)) p.bdayDone = today;
+    if (kind === 'text' && p.needsCall) {
+      var cap = Math.floor(p.freq / 2);
+      p.last = dateFromDayNum(dayNum(today) - Math.min(daysSince(p), cap));
+      msg = 'Logged text with ' + p.name + ' — due again in ' + plural(p.freq - daysSince(p), 'day');
+    } else {
+      p.last = today;
+      msg = 'Logged ' + (kind === 'call' ? 'call' : 'contact') + ' with ' + p.name;
+    }
     save(); renderNext();
-    toast('Logged call with ' + name);
+    toast(msg);
   }
   function find(id) { return people.filter(function (p) { return p.id === id; })[0]; }
 
@@ -308,6 +382,11 @@
     document.getElementById('f-unit').value = String(unit);
     document.getElementById('f-last').value = p ? p.last : todayStr();
     document.getElementById('f-notes').value = p ? (p.notes || '') : '';
+    document.getElementById('f-call').checked = !!(p && p.needsCall);
+    var bm = '', bd = '';
+    if (p && p.bday) { bm = p.bday.slice(0, 2); bd = String(parseInt(p.bday.slice(3), 10)); }
+    document.getElementById('f-bm').value = bm;
+    document.getElementById('f-bd').value = bd;
     document.getElementById('delete').hidden = !p;
     if (!keepTab) show('edit');
   }
@@ -322,11 +401,19 @@
     if (dayNum(last) > dayNum(todayStr())) last = todayStr();
     var notes = document.getElementById('f-notes').value.trim();
     if (!name) return;
+    var needsCall = document.getElementById('f-call').checked;
+    var bm = document.getElementById('f-bm').value, bd = document.getElementById('f-bd').value, bday = '';
+    if (bm || bd) {
+      var maxDays = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][(parseInt(bm, 10) || 1) - 1];
+      if (!bm || !bd || parseInt(bd, 10) > maxDays) { alert('Please pick a valid birthday month and day (or clear both).'); return; }
+      bday = bm + '-' + pad(parseInt(bd, 10));
+    }
     if (editingId) {
-      var p = find(editingId); p.name = name; p.freq = freq; p.last = last; p.notes = notes;
+      var p = find(editingId);
+      p.name = name; p.freq = freq; p.last = last; p.notes = notes; p.needsCall = needsCall; p.bday = bday;
     } else {
       people.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-                    name: name, freq: freq, last: last, notes: notes });
+                    name: name, freq: freq, last: last, notes: notes, needsCall: needsCall, bday: bday });
     }
     save(); closeEdit();
   });
@@ -365,7 +452,9 @@
         return p && typeof p.name === 'string' && p.freq > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.last);
       }).map(function (p, i) {
         return { id: String(p.id || 'r' + i + Date.now()), name: p.name.slice(0, 60),
-                 freq: Math.round(p.freq), last: p.last, notes: String(p.notes || '') };
+                 freq: Math.round(p.freq), last: p.last, notes: String(p.notes || ''),
+                 needsCall: !!p.needsCall, bday: /^\d{2}-\d{2}$/.test(p.bday || '') ? p.bday : '',
+                 bdayDone: /^\d{4}-\d{2}-\d{2}$/.test(p.bdayDone || '') ? p.bdayDone : undefined };
       });
       people = d; save(); renderList(); toast('Restored ' + d.length + ' people');
     } catch (e) { alert('That doesn’t look like a valid backup.'); }
@@ -375,6 +464,11 @@
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) { renderNext(); renderList(); }
   });
+
+  (function fillDays() {
+    var sel = document.getElementById('f-bd');
+    for (var i = 1; i <= 31; i++) { var o = document.createElement('option'); o.value = String(i); o.textContent = i; sel.appendChild(o); }
+  })();
 
   renderNext();
 
