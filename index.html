@@ -180,8 +180,13 @@
   function ratio(p) { return daysSince(p) / p.freq; }
 
   function sorted() {
+    // Overdue/due-today people come first, most overdue relative to their frequency on top.
+    // Everyone not yet due follows, soonest due date first.
     return people.slice().sort(function (a, b) {
-      return ratio(b) - ratio(a) || a.name.localeCompare(b.name);
+      var aDue = daysOverdue(a) >= 0, bDue = daysOverdue(b) >= 0;
+      if (aDue !== bDue) return aDue ? -1 : 1;
+      if (aDue) return ratio(b) - ratio(a) || a.name.localeCompare(b.name);
+      return daysOverdue(b) - daysOverdue(a) || a.name.localeCompare(b.name);
     });
   }
 
