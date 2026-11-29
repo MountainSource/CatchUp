@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Catch Up">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>Catch Up</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #ffffff; --ink: #1d2a26; --muted: #6b7873;
+    --accent: #1f6f5c; --accent-ink: #ffffff; --warn: #c2410c; --ok: #1f6f5c;
+    --line: #e4e0d7; --radius: 20px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141a18; --card: #1d2623; --ink: #eaf0ed; --muted: #93a39d;
+            --accent: #3fb594; --accent-ink: #0b1a15; --warn: #fb923c; --ok: #3fb594; --line: #2b3733; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  #app { max-width: 520px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) 16px calc(76px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 15px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); margin: 20px 0 12px; }
+  .view { display: none; flex: 1; flex-direction: column; }
+  .view.active { display: flex; }
+
+  /* Next view */
+  .hero { background: var(--card); border-radius: var(--radius); padding: 28px 22px; margin-top: 8px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 8px 24px rgba(0,0,0,.05); text-align: center; }
+  .hero .label { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+  .hero .name { font-size: 42px; font-weight: 700; line-height: 1.1; margin: 10px 0 8px; word-break: break-word; }
+  .hero .status { font-size: 18px; font-weight: 600; }
+  .status.over { color: var(--warn); } .status.ok { color: var(--ok); }
+  .hero .meta { color: var(--muted); font-size: 15px; margin-top: 6px; }
+  .hero .notes { margin-top: 18px; padding: 12px 14px; background: var(--bg); border-radius: 12px;
+    text-align: left; font-size: 15px; white-space: pre-wrap; }
+  .btn { display: block; width: 100%; border: 0; border-radius: 16px; padding: 18px; font: inherit;
+    font-weight: 700; font-size: 20px; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
+  .btn:active { transform: scale(.98); }
+  .btn.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); font-size: 16px; font-weight: 600; padding: 14px; }
+  .btn.danger { background: transparent; color: var(--warn); border: 1px solid var(--line); font-size: 16px; font-weight: 600; padding: 14px; }
+  .hero .btn { margin-top: 22px; }
+  .after { text-align: center; color: var(--muted); font-size: 15px; margin-top: 18px; }
+  .empty { text-align: center; color: var(--muted); margin: auto; padding: 40px 10px; }
+  .empty b { display: block; color: var(--ink); font-size: 22px; margin-bottom: 6px; }
+
+  /* List view */
+  .row { display: flex; align-items: center; gap: 12px; background: var(--card); border-radius: 14px;
+    padding: 14px 16px; margin-bottom: 8px; cursor: pointer; }
+  .row .main { flex: 1; min-width: 0; }
+  .row .n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .s { font-size: 14px; color: var(--muted); }
+  .pill { font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 99px; white-space: nowrap;
+    background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .pill.over { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+
+  /* Form */
+  form { background: var(--card); border-radius: var(--radius); padding: 18px; }
+  label { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin: 14px 0 6px; }
+  label:first-child { margin-top: 0; }
+  input, select, textarea { width: 100%; font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  textarea { min-height: 80px; resize: vertical; }
+  .freq { display: flex; gap: 10px; align-items: center; }
+  .freq span { color: var(--muted); white-space: nowrap; }
+  .freq input { width: 80px; flex: none; } .freq select { flex: 1; }
+  .actions { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+  .tools { margin-top: 28px; display: flex; gap: 10px; }
+  .tools .btn { font-size: 14px; padding: 12px; }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
+
+  /* Tab bar */
+  nav { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line);
+    padding-bottom: env(safe-area-inset-bottom); display: flex; justify-content: center; }
+  nav .inner { display: flex; width: 100%; max-width: 520px; }
+  nav button { flex: 1; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600;
+    color: var(--muted); padding: 10px 0 12px; cursor: pointer; }
+  nav button .ic { display: block; font-size: 22px; line-height: 1.2; }
+  nav button.active { color: var(--accent); }
+
+  #toast { position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px);
+    background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 14px; display: flex; gap: 14px; align-items: center;
+    opacity: 0; pointer-events: none; transition: .2s; font-size: 15px; z-index: 5; max-width: calc(100% - 32px); }
+  #toast.show { opacity: 1; pointer-events: auto; transform: translateX(-50%); }
+  #toast button { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; padding: 0; }
+  @media (prefers-color-scheme: light) { #toast button { color: #7fe0c2; } }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <section class="view active" id="v-next">
+    <h1>Next up</h1>
+    <div id="next"></div>
+  </section>
+
+  <section class="view" id="v-all">
+    <h1>Everyone</h1>
+    <div id="list"></div>
+    <div class="tools">
+      <button class="btn secondary" id="export">Back up</button>
+      <button class="btn secondary" id="import">Restore</button>
+    </div>
+    <p class="hint">Your list lives on this phone only. "Back up" copies it so you can paste it somewhere safe or onto another device with "Restore".</p>
+  </section>
+
+  <section class="view" id="v-edit">
+    <h1 id="form-title">Add someone</h1>
+    <form id="form" autocomplete="off">
+      <label for="f-name">Name</label>
+      <input id="f-name" required maxlength="60" placeholder="Nan">
+      <label>Want to be in touch every…</label>
+      <div class="freq">
+        <input id="f-num" type="number" min="1" max="999" value="1" inputmode="numeric" required>
+        <select id="f-unit">
+          <option value="1">days</option>
+          <option value="7" selected>weeks</option>
+          <option value="30">months</option>
+        </select>
+      </div>
+      <label for="f-last">Last spoke</label>
+      <input id="f-last" type="date" required>
+      <label for="f-notes">Notes (optional)</label>
+      <textarea id="f-notes" placeholder="Ask about the holiday, her new job…"></textarea>
+      <div class="actions">
+        <button class="btn" type="submit">Save</button>
+        <button class="btn secondary" type="button" id="cancel">Cancel</button>
+        <button class="btn danger" type="button" id="delete" hidden>Delete</button>
+      </div>
+    </form>
+  </section>
+
+</div>
+
+<div id="toast"><span id="toast-msg"></span><button id="toast-undo">Undo</button></div>
+
+<nav><div class="inner">
+  <button data-tab="next" class="active"><span class="ic">📞</span>Next</button>
+  <button data-tab="all"><span class="ic">👥</span>Everyone</button>
+  <button data-tab="edit"><span class="ic">＋</span>Add</button>
+</div></nav>
+
+<script>
+(function () {
+  'use strict';
+  var KEY = 'catchup.v1';
+  var DAY = 86400000;
+  var people = load();
+  var editingId = null;
+  var undoState = null, toastTimer = null;
+
+  // ---------- storage ----------
+  function load() {
+    try { var d = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(d) ? d : []; }
+    catch (e) { return []; }
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(people)); } catch (e) {}
+  }
+
+  // ---------- dates (local-day based, DST safe) ----------
+  function todayStr() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function dayNum(str) { // days since epoch for a YYYY-MM-DD string, ignoring timezone
+    var p = str.split('-');
+    return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / DAY);
+  }
+  function daysSince(p) { return dayNum(todayStr()) - dayNum(p.last); }
+  function daysOverdue(p) { return daysSince(p) - p.freq; } // negative = days until due
+  function ratio(p) { return daysSince(p) / p.freq; }
+
+  function sorted() {
+    return people.slice().sort(function (a, b) {
+      return ratio(b) - ratio(a) || a.name.localeCompare(b.name);
+    });
+  }
+
+  // ---------- text helpers ----------
+  function freqText(f) {
+    if (f % 30 === 0) { var m = f / 30; return m === 1 ? 'monthly' : 'every ' + m + ' months'; }
+    if (f % 7 === 0) { var w = f / 7; return w === 1 ? 'weekly' : 'every ' + w + ' weeks'; }
+    return f === 1 ? 'daily' : 'every ' + f + ' days';
+  }
+  function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
+  function statusText(p) {
+    var o = daysOverdue(p);
+    if (o > 0) return { t: plural(o, 'day') + ' overdue', over: true, short: o + 'd late' };
+    if (o === 0) return { t: 'Due today', over: true, short: 'today' };
+    return { t: 'Due in ' + plural(-o, 'day'), over: false, short: 'in ' + (-o) + 'd' };
+  }
+  function lastText(p) {
+    var d = daysSince(p);
+    if (d <= 0) return 'Spoke today';
+    if (d === 1) return 'Last spoke yesterday';
+    return 'Last spoke ' + d + ' days ago';
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // ---------- views ----------
+  function renderNext() {
+    var box = document.getElementById('next');
+    box.textContent = '';
+    if (!people.length) {
+      var e = el('div', 'empty');
+      e.appendChild(el('b', null, 'Nobody here yet'));
+      e.appendChild(document.createTextNode('Tap “Add” to put in the people you want to keep in touch with.'));
+      box.appendChild(e); return;
+    }
+    var list = sorted(), p = list[0], s = statusText(p);
+    var hero = el('div', 'hero');
+    hero.appendChild(el('div', 'label', s.over ? 'Time to call' : 'Everyone is up to date — next is'));
+    hero.appendChild(el('div', 'name', p.name));
+    hero.appendChild(el('div', 'status ' + (s.over ? 'over' : 'ok'), s.t));
+    hero.appendChild(el('div', 'meta', lastText(p) + ' · ' + freqText(p.freq)));
+    if (p.notes) hero.appendChild(el('div', 'notes', p.notes));
+    var btn = el('button', 'btn', 'Made contact!');
+    btn.addEventListener('click', function () { madeContact(p.id); });
+    hero.appendChild(btn);
+    box.appendChild(hero);
+    if (list.length > 1) {
+      var n = list[1], ns = statusText(n);
+      box.appendChild(el('div', 'after', 'Then: ' + n.name + ' (' + ns.short + ')'));
+    }
+  }
+
+  function renderList() {
+    var box = document.getElementById('list');
+    box.textContent = '';
+    if (!people.length) { box.appendChild(el('div', 'empty', 'No one added yet.')); return; }
+    sorted().forEach(function (p) {
+      var s = statusText(p);
+      var row = el('div', 'row');
+      var main = el('div', 'main');
+      main.appendChild(el('div', 'n', p.name));
+      main.appendChild(el('div', 's', freqText(p.freq) + ' · ' + lastText(p).toLowerCase()));
+      row.appendChild(main);
+      row.appendChild(el('span', 'pill' + (s.over ? ' over' : ''), s.short));
+      row.addEventListener('click', function () { openEdit(p.id); });
+      box.appendChild(row);
+    });
+  }
+
+  function show(tab) {
+    ['next', 'all', 'edit'].forEach(function (t) {
+      document.getElementById('v-' + t).classList.toggle('active', t === tab);
+    });
+    document.querySelectorAll('nav button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    if (tab === 'next') renderNext();
+    if (tab === 'all') renderList();
+    if (tab === 'edit' && editingId === null) openEdit(null, true);
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- actions ----------
+  function madeContact(id) {
+    var p = find(id); if (!p) return;
+    undoState = { id: id, last: p.last };
+    var name = p.name;
+    p.last = todayStr();
+    save(); renderNext();
+    toast('Logged call with ' + name);
+  }
+  function find(id) { return people.filter(function (p) { return p.id === id; })[0]; }
+
+  function toast(msg) {
+    document.getElementById('toast-msg').textContent = msg;
+    var t = document.getElementById('toast');
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); undoState = null; }, 6000);
+  }
+  document.getElementById('toast-undo').addEventListener('click', function () {
+    if (undoState) { var p = find(undoState.id); if (p) p.last = undoState.last; save(); renderNext(); }
+    undoState = null;
+    document.getElementById('toast').classList.remove('show');
+  });
+
+  function openEdit(id, keepTab) {
+    editingId = id;
+    var p = id ? find(id) : null;
+    document.getElementById('form-title').textContent = p ? 'Edit ' + p.name : 'Add someone';
+    document.getElementById('f-name').value = p ? p.name : '';
+    var f = p ? p.freq : 7, num = f, unit = 1;
+    if (f % 30 === 0) { unit = 30; num = f / 30; } else if (f % 7 === 0) { unit = 7; num = f / 7; }
+    document.getElementById('f-num').value = num;
+    document.getElementById('f-unit').value = String(unit);
+    document.getElementById('f-last').value = p ? p.last : todayStr();
+    document.getElementById('f-notes').value = p ? (p.notes || '') : '';
+    document.getElementById('delete').hidden = !p;
+    if (!keepTab) show('edit');
+  }
+  function closeEdit() { editingId = null; show('all'); }
+
+  document.getElementById('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = document.getElementById('f-name').value.trim();
+    var num = Math.max(1, parseInt(document.getElementById('f-num').value, 10) || 1);
+    var freq = num * parseInt(document.getElementById('f-unit').value, 10);
+    var last = document.getElementById('f-last').value || todayStr();
+    if (dayNum(last) > dayNum(todayStr())) last = todayStr();
+    var notes = document.getElementById('f-notes').value.trim();
+    if (!name) return;
+    if (editingId) {
+      var p = find(editingId); p.name = name; p.freq = freq; p.last = last; p.notes = notes;
+    } else {
+      people.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+                    name: name, freq: freq, last: last, notes: notes });
+    }
+    save(); closeEdit();
+  });
+  document.getElementById('cancel').addEventListener('click', closeEdit);
+  document.getElementById('delete').addEventListener('click', function () {
+    var p = find(editingId);
+    if (p && confirm('Delete ' + p.name + '?')) {
+      people = people.filter(function (x) { return x.id !== editingId; });
+      save(); closeEdit();
+    }
+  });
+
+  document.querySelectorAll('nav button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.dataset.tab === 'edit') editingId = null;
+      else if (document.getElementById('v-edit').classList.contains('active')) editingId = null;
+      show(b.dataset.tab);
+    });
+  });
+
+  // ---------- backup / restore ----------
+  document.getElementById('export').addEventListener('click', function () {
+    var text = JSON.stringify(people);
+    function fallback() { prompt('Copy this backup text and keep it somewhere safe:', text); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast('Backup copied to clipboard'); }, fallback);
+    } else fallback();
+  });
+  document.getElementById('import').addEventListener('click', function () {
+    var text = prompt('Paste your backup text here. This replaces the current list.');
+    if (!text) return;
+    try {
+      var d = JSON.parse(text);
+      if (!Array.isArray(d)) throw 0;
+      d = d.filter(function (p) {
+        return p && typeof p.name === 'string' && p.freq > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.last);
+      }).map(function (p, i) {
+        return { id: String(p.id || 'r' + i + Date.now()), name: p.name.slice(0, 60),
+                 freq: Math.round(p.freq), last: p.last, notes: String(p.notes || '') };
+      });
+      people = d; save(); renderList(); toast('Restored ' + d.length + ' people');
+    } catch (e) { alert('That doesn’t look like a valid backup.'); }
+  });
+
+  // refresh when the app comes back to the foreground (e.g. next morning)
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) { renderNext(); renderList(); }
+  });
+
+  renderNext();
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+  }
+})();
+</script>
+</body>
+</html>
