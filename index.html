@@ -59,6 +59,11 @@
   .up-s.over { color: var(--warn); font-weight: 600; }
   label.check { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 600; color: var(--ink); margin-top: 18px; }
   label.check input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+  .setting { display: flex; align-items: center; justify-content: space-between; gap: 14px; background: var(--card);
+    border-radius: 14px; padding: 12px 16px; margin-top: 20px; }
+  .setting b { font-size: 16px; }
+  .setting .hint { margin-top: 2px; }
+  .setting .btn { width: auto; flex: none; padding: 10px 16px; font-size: 15px; }
   .banner { background: color-mix(in srgb, var(--warn) 12%, var(--card)); border-radius: 14px; padding: 12px 16px;
     margin-bottom: 12px; font-size: 15px; }
   .banner div + div { margin-top: 4px; }
@@ -122,6 +127,10 @@
   <section class="view" id="v-all">
     <h1>Everyone</h1>
     <div id="list"></div>
+    <div class="setting" id="badge-row" hidden>
+      <div><b>App icon badge</b><div class="hint" id="badge-text"></div></div>
+      <button class="btn secondary" id="badge-btn" type="button"></button>
+    </div>
     <div class="tools">
       <button class="btn secondary" id="export">Back up</button>
       <button class="btn secondary" id="import">Restore</button>
@@ -187,6 +196,8 @@
   var KEY = 'catchup.v1';
   var DAY = 86400000;
   var META_KEY = 'catchup.meta';
+  var IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+               (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var people = load();
   var meta = loadMeta();
   if (!meta.firstUse) { meta.firstUse = todayStr(); saveMeta(); }
@@ -300,6 +311,7 @@
 
   // ---------- views ----------
   function renderNext() {
+    refreshBadge();
     var box = document.getElementById('next');
     box.textContent = '';
     if (!people.length) {
@@ -364,6 +376,49 @@
       nudge.appendChild(go); nudge.appendChild(later);
       box.appendChild(nudge);
     }
+  }
+
+  // ---------- app icon badge ----------
+  // The number on the home-screen icon = people who are due (or have a birthday) and not yet logged.
+  // A web app can only change the badge while it is running, so when you switch away we show the count
+  // as it will be tomorrow morning (due today + due tomorrow); while open it is today's count.
+  function badgeSupported() { return 'setAppBadge' in navigator; }
+  // Android and desktop need no permission, so they default to on. iPhone needs notification
+  // permission, which can only be requested from a tap, so it stays off until you turn it on.
+  function badgeEnabled() { return meta.badge === true || (meta.badge === undefined && !IS_IOS); }
+  function badgeCount(offset) {
+    return people.filter(function (p) {
+      if (daysOverdue(p) + offset >= 0) return true;
+      return offset === 0 ? birthdayActive(p) : daysUntilBirthday(p) === offset;
+    }).length;
+  }
+  function updateBadge(offset) {
+    if (!badgeSupported()) return;
+    try {
+      var n = badgeEnabled() ? badgeCount(offset) : 0;
+      var r = n > 0 ? navigator.setAppBadge(n) : (navigator.clearAppBadge ? navigator.clearAppBadge() : navigator.setAppBadge(0));
+      if (r && r.catch) r.catch(function () {});
+    } catch (e) {}
+  }
+  function refreshBadge() { updateBadge(document.hidden ? 1 : 0); }
+  function renderBadgeSetting() {
+    var row = document.getElementById('badge-row');
+    if (!badgeSupported()) { row.hidden = true; return; }
+    row.hidden = false;
+    var on = badgeEnabled();
+    document.getElementById('badge-text').textContent = on
+      ? 'Shows how many people are due. It refreshes when you leave the app.'
+      : 'Show how many people are due on the app icon.';
+    document.getElementById('badge-btn').textContent = on ? 'Turn off' : 'Turn on';
+  }
+  function toggleBadge() {
+    if (badgeEnabled()) { meta.badge = false; saveMeta(); refreshBadge(); renderBadgeSetting(); return; }
+    function on() { meta.badge = true; saveMeta(); refreshBadge(); renderBadgeSetting(); }
+    if (IS_IOS && window.Notification && Notification.permission !== 'granted') {
+      Promise.resolve(Notification.requestPermission()).then(function (r) {
+        if (r === 'granted') on(); else toast('iPhone needs notification permission to show badges');
+      });
+    } else on();
   }
 
   // ---------- backup ----------
@@ -432,6 +487,7 @@
     var box = document.getElementById('list');
     box.textContent = '';
     document.getElementById('backup-status').textContent = backupStatusText();
+    renderBadgeSetting();
     if (!people.length) { box.appendChild(el('div', 'empty', 'No one added yet.')); return; }
     sorted().forEach(function (p) {
       var s = statusText(p);
@@ -575,8 +631,10 @@
 
   // refresh when the app comes back to the foreground (e.g. next morning)
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { renderNext(); renderList(); }
+    if (document.hidden) refreshBadge(); else { renderNext(); renderList(); }
   });
+  window.addEventListener('pagehide', function () { updateBadge(1); });
+  document.getElementById('badge-btn').addEventListener('click', toggleBadge);
 
   (function fillDays() {
     var sel = document.getElementById('f-bd');
