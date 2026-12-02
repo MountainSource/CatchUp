@@ -59,6 +59,13 @@
   .up-s.over { color: var(--warn); font-weight: 600; }
   label.check { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 600; color: var(--ink); margin-top: 18px; }
   label.check input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+  .banner { background: color-mix(in srgb, var(--warn) 12%, var(--card)); border-radius: 14px; padding: 12px 16px;
+    margin-bottom: 12px; font-size: 15px; }
+  .banner div + div { margin-top: 4px; }
+  .nudge { margin-top: 18px; border: 1px dashed var(--line); border-radius: 14px; padding: 14px 16px;
+    font-size: 15px; color: var(--muted); }
+  .nudge .mini { border: 0; background: none; font: inherit; font-weight: 700; color: var(--accent);
+    padding: 8px 18px 0 0; cursor: pointer; }
   .empty { text-align: center; color: var(--muted); margin: auto; padding: 40px 10px; }
   .empty b { display: block; color: var(--ink); font-size: 22px; margin-bottom: 6px; }
 
@@ -119,7 +126,8 @@
       <button class="btn secondary" id="export">Back up</button>
       <button class="btn secondary" id="import">Restore</button>
     </div>
-    <p class="hint">Your list lives on this phone only. "Back up" copies it so you can paste it somewhere safe or onto another device with "Restore".</p>
+    <input type="file" id="restore-file" accept="application/json,.json,text/plain" hidden>
+    <p class="hint"><span id="backup-status"></span> Your list lives on this phone only. “Back up” saves it as a file you can keep safe, and “Restore” loads one.</p>
   </section>
 
   <section class="view" id="v-edit">
@@ -178,7 +186,10 @@
   'use strict';
   var KEY = 'catchup.v1';
   var DAY = 86400000;
+  var META_KEY = 'catchup.meta';
   var people = load();
+  var meta = loadMeta();
+  if (!meta.firstUse) { meta.firstUse = todayStr(); saveMeta(); }
   var editingId = null;
   var undoState = null, toastTimer = null;
 
@@ -189,6 +200,14 @@
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(people)); } catch (e) {}
+  }
+  // Small bookkeeping record (first use, last backup, nudge snooze) kept apart from the list itself.
+  function loadMeta() {
+    try { var m = JSON.parse(localStorage.getItem(META_KEY)); if (m && typeof m === 'object') return m; } catch (e) {}
+    return {};
+  }
+  function saveMeta() {
+    try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) {}
   }
 
   // ---------- dates (local-day based, DST safe) ----------
@@ -216,6 +235,25 @@
     var t = todayStr(), b = p.bday;
     if (b === '02-29' && !isLeap(+t.slice(0, 4))) b = '02-28'; // leap-day birthdays: celebrate on the 28th
     return b === t.slice(5);
+  }
+  // Days until the next birthday (0 = today), or null if none set.
+  function daysUntilBirthday(p) {
+    if (!p.bday) return null;
+    var t = todayStr(), y = +t.slice(0, 4), m = +p.bday.slice(0, 2), d = +p.bday.slice(3);
+    function inYear(yr) {
+      var dd = (m === 2 && d === 29 && !isLeap(yr)) ? 28 : d;
+      return dayNum(yr + '-' + pad(m) + '-' + pad(dd));
+    }
+    var today = dayNum(t), n = inYear(y);
+    if (n < today) n = inYear(y + 1);
+    return n - today;
+  }
+  var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // Birthdays coming up in the next 7 days (not today: today's appear at the top of the queue).
+  function upcomingBirthdays() {
+    return people.map(function (p) { return { p: p, d: daysUntilBirthday(p) }; })
+      .filter(function (x) { return x.d !== null && x.d >= 1 && x.d <= 7; })
+      .sort(function (a, b) { return a.d - b.d || a.p.name.localeCompare(b.p.name); });
   }
   // On the birthday, until you've logged any contact that day.
   function birthdayActive(p) {
@@ -291,6 +329,15 @@
       btn.addEventListener('click', function () { madeContact(p.id, 'any'); });
       hero.appendChild(btn);
     }
+    var coming = upcomingBirthdays();
+    if (coming.length) {
+      var banner = el('div', 'banner');
+      coming.forEach(function (x) {
+        var when = x.d === 1 ? 'tomorrow' : WEEKDAYS[new Date((dayNum(todayStr()) + x.d) * DAY).getUTCDay()] + ' (in ' + x.d + ' days)';
+        banner.appendChild(el('div', null, '🎂 ' + x.p.name + '’s birthday is ' + when));
+      });
+      box.appendChild(banner);
+    }
     box.appendChild(hero);
     if (list.length > 1) {
       var up = el('div', 'up');
@@ -304,11 +351,87 @@
       });
       box.appendChild(up);
     }
+    var why = backupNudge();
+    if (why) {
+      var nudge = el('div', 'nudge');
+      nudge.appendChild(el('div', null, why + ' Your list only lives on this phone, so a quick backup keeps it safe.'));
+      var go = el('button', 'mini', 'Back up now');
+      var later = el('button', 'mini', 'Later');
+      go.addEventListener('click', backUp);
+      later.addEventListener('click', function () {
+        meta.snoozeUntil = dateFromDayNum(dayNum(todayStr()) + 7); saveMeta(); renderNext();
+      });
+      nudge.appendChild(go); nudge.appendChild(later);
+      box.appendChild(nudge);
+    }
+  }
+
+  // ---------- backup ----------
+  // Nudge once a week of use without any backup, then whenever the last one is 30+ days old.
+  // "Later" snoozes it for a week.
+  function backupNudge() {
+    if (!people.length) return null;
+    var today = dayNum(todayStr());
+    if (meta.snoozeUntil && dayNum(meta.snoozeUntil) > today) return null;
+    if (meta.lastBackup) {
+      var d = today - dayNum(meta.lastBackup);
+      return d >= 30 ? 'Your last backup was ' + d + ' days ago.' : null;
+    }
+    return today - dayNum(meta.firstUse) >= 7 ? 'You haven’t backed up your list yet.' : null;
+  }
+  function backupStatusText() {
+    if (!meta.lastBackup) return 'Not backed up yet.';
+    var d = dayNum(todayStr()) - dayNum(meta.lastBackup);
+    return 'Last backed up ' + (d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago') + '.';
+  }
+  function markBackedUp() {
+    meta.lastBackup = todayStr(); delete meta.snoozeUntil; saveMeta();
+    renderNext(); renderList();
+  }
+  function backUp() {
+    var text = JSON.stringify(people, null, 1);
+    var name = 'catchup-backup-' + todayStr() + '.json';
+    function download() {
+      var url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      var a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+      markBackedUp(); toast('Backup downloaded');
+    }
+    // On phones the share sheet lets you "Save to Files" (the plain download is unreliable in home-screen apps).
+    var file = null;
+    try { file = new File([text], name, { type: 'application/json' }); } catch (e) {}
+    if (file && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) &&
+        navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: 'Catch Up backup' })
+        .then(function () { markBackedUp(); toast('Backup saved'); })
+        .catch(function (err) { if (!err || err.name !== 'AbortError') download(); });
+    } else download();
+  }
+  function restoreFromText(text) {
+    try {
+      var d = JSON.parse(text);
+      if (d && !Array.isArray(d) && Array.isArray(d.people)) d = d.people;
+      if (!Array.isArray(d)) throw 0;
+      d = d.filter(function (p) {
+        return p && typeof p.name === 'string' && p.freq > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.last);
+      }).map(function (p, i) {
+        return { id: String(p.id || 'r' + i + Date.now()), name: p.name.slice(0, 60),
+                 freq: Math.round(p.freq), last: p.last, notes: String(p.notes || ''),
+                 needsCall: !!p.needsCall, bday: /^\d{2}-\d{2}$/.test(p.bday || '') ? p.bday : '',
+                 bdayDone: /^\d{4}-\d{2}-\d{2}$/.test(p.bdayDone || '') ? p.bdayDone : undefined };
+      });
+      if (!d.length) throw 0;
+      if (!confirm('Replace your current list (' + plural(people.length, 'person').replace('persons', 'people') +
+                   ') with the backup (' + plural(d.length, 'person').replace('persons', 'people') + ')?')) return;
+      people = d; save(); renderList(); renderNext(); toast('Restored ' + d.length + ' ' + (d.length === 1 ? 'person' : 'people'));
+    } catch (e) { alert('That doesn’t look like a valid Catch Up backup.'); }
   }
 
   function renderList() {
     var box = document.getElementById('list');
     box.textContent = '';
+    document.getElementById('backup-status').textContent = backupStatusText();
     if (!people.length) { box.appendChild(el('div', 'empty', 'No one added yet.')); return; }
     sorted().forEach(function (p) {
       var s = statusText(p);
@@ -354,12 +477,14 @@
       msg = 'Logged ' + (kind === 'call' ? 'call' : 'contact') + ' with ' + p.name;
     }
     save(); renderNext();
-    toast(msg);
+    toast(msg, true);
   }
   function find(id) { return people.filter(function (p) { return p.id === id; })[0]; }
 
-  function toast(msg) {
+  function toast(msg, undoable) {
     document.getElementById('toast-msg').textContent = msg;
+    document.getElementById('toast-undo').hidden = !undoable;
+    if (!undoable) undoState = null;
     var t = document.getElementById('toast');
     t.classList.add('show');
     clearTimeout(toastTimer);
@@ -435,29 +560,17 @@
   });
 
   // ---------- backup / restore ----------
-  document.getElementById('export').addEventListener('click', function () {
-    var text = JSON.stringify(people);
-    function fallback() { prompt('Copy this backup text and keep it somewhere safe:', text); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () { toast('Backup copied to clipboard'); }, fallback);
-    } else fallback();
-  });
-  document.getElementById('import').addEventListener('click', function () {
-    var text = prompt('Paste your backup text here. This replaces the current list.');
-    if (!text) return;
-    try {
-      var d = JSON.parse(text);
-      if (!Array.isArray(d)) throw 0;
-      d = d.filter(function (p) {
-        return p && typeof p.name === 'string' && p.freq > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.last);
-      }).map(function (p, i) {
-        return { id: String(p.id || 'r' + i + Date.now()), name: p.name.slice(0, 60),
-                 freq: Math.round(p.freq), last: p.last, notes: String(p.notes || ''),
-                 needsCall: !!p.needsCall, bday: /^\d{2}-\d{2}$/.test(p.bday || '') ? p.bday : '',
-                 bdayDone: /^\d{4}-\d{2}-\d{2}$/.test(p.bdayDone || '') ? p.bdayDone : undefined };
-      });
-      people = d; save(); renderList(); toast('Restored ' + d.length + ' people');
-    } catch (e) { alert('That doesn’t look like a valid backup.'); }
+  document.getElementById('export').addEventListener('click', backUp);
+  var fileInput = document.getElementById('restore-file');
+  document.getElementById('import').addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function () {
+    var f = fileInput.files && fileInput.files[0];
+    if (!f) return;
+    var r = new FileReader();
+    r.onload = function () { restoreFromText(String(r.result)); };
+    r.onerror = function () { alert('Couldn’t read that file.'); };
+    r.readAsText(f);
+    fileInput.value = '';
   });
 
   // refresh when the app comes back to the foreground (e.g. next morning)
