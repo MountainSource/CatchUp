@@ -382,8 +382,11 @@
   // The number on the home-screen icon = people who are due (or have a birthday) and not yet logged.
   // A web app can only change the badge while it is running, so when you switch away we show the count
   // as it will be tomorrow morning (due today + due tomorrow); while open it is today's count.
-  function badgeSupported() { return 'setAppBadge' in navigator; }
-  // Android and desktop need no permission, so they default to on. iPhone needs notification
+  // Android Chrome exposes setAppBadge but ignores it (Android only shows a dot when a notification is
+  // showing), so treat Android as unsupported and hide the setting.
+  var IS_ANDROID = /Android/i.test(navigator.userAgent);
+  function badgeSupported() { return 'setAppBadge' in navigator && !IS_ANDROID; }
+  // Desktop needs no permission, so it defaults to on. iPhone needs notification
   // permission, which can only be requested from a tap, so it stays off until you turn it on.
   function badgeEnabled() { return meta.badge === true || (meta.badge === undefined && !IS_IOS); }
   function badgeCount(offset) {
